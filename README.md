@@ -7,7 +7,7 @@
 [![MediaWiki](https://img.shields.io/badge/MediaWiki-1.43%2B-006699?logo=mediawiki&logoColor=white)](https://www.mediawiki.org/wiki/Extension:HenXSocial)
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-22c55e)](LICENSE)
-[![CI](https://github.com/SevenLu3276/HenXSocial/actions/workflows/ci.yml/badge.svg)](https://github.com/SevenLu3276/HenXSocial/actions/workflows/ci.yml)
+[![CI](https://github.com/HenXLu3276/HenXSocial/actions/workflows/ci.yml/badge.svg)](https://github.com/HenXLu3276/HenXSocial/actions/workflows/ci.yml)
 [![MediaWiki.org](https://img.shields.io/badge/Docs-MediaWiki.org-3366cc?logo=wikipedia&logoColor=white)](https://www.mediawiki.org/wiki/Extension:HenXSocial)
 
 **English** | [简体中文](README.zh-CN.md)
@@ -73,7 +73,7 @@
 
 1. **Clone** into `extensions/HenXSocial`:
    ```bash
-   git clone https://github.com/SevenLu3276/HenXSocial.git extensions/HenXSocial
+   git clone https://github.com/HenXLu3276/HenXSocial.git extensions/HenXSocial
    ```
 2. **Enable** in `LocalSettings.php`:
    ```php
@@ -153,7 +153,7 @@ php maintenance/run.php HenXSocial:migrateFromSocialProfile --avatars-dir=/path/
 ## Documentation & Support
 
 - **MediaWiki.org Manual**: [Extension:HenXSocial](https://www.mediawiki.org/wiki/Extension:HenXSocial) ([中文文档](https://www.mediawiki.org/wiki/Extension:HenXSocial/zh))
-- **Bug Reports & Feature Requests**: [GitHub Issues](https://github.com/SevenLu3276/HenXSocial/issues)
+- **Bug Reports & Feature Requests**: [GitHub Issues](https://github.com/HenXLu3276/HenXSocial/issues)
 
 If **HenXSocial** helps modernize your MediaWiki community, please consider giving this repository a **⭐ Star**!
 

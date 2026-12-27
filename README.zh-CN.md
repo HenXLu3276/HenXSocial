@@ -7,7 +7,7 @@
 [![MediaWiki](https://img.shields.io/badge/MediaWiki-1.43%2B-006699?logo=mediawiki&logoColor=white)](https://www.mediawiki.org/wiki/Extension:HenXSocial/zh)
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-22c55e)](LICENSE)
-[![CI](https://github.com/SevenLu3276/HenXSocial/actions/workflows/ci.yml/badge.svg)](https://github.com/SevenLu3276/HenXSocial/actions/workflows/ci.yml)
+[![CI](https://github.com/HenXLu3276/HenXSocial/actions/workflows/ci.yml/badge.svg)](https://github.com/HenXLu3276/HenXSocial/actions/workflows/ci.yml)
 [![MediaWiki.org](https://img.shields.io/badge/文档-MediaWiki.org-3366cc?logo=wikipedia&logoColor=white)](https://www.mediawiki.org/wiki/Extension:HenXSocial/zh)
 
 [English](README.md) | **简体中文**
@@ -73,7 +73,7 @@
 
 1. **克隆**到 `extensions/HenXSocial` 目录：
    ```bash
-   git clone https://github.com/SevenLu3276/HenXSocial.git extensions/HenXSocial
+   git clone https://github.com/HenXLu3276/HenXSocial.git extensions/HenXSocial
    ```
 2. **启用**：在 `LocalSettings.php` 中加入：
    ```php
@@ -151,7 +151,7 @@ php maintenance/run.php HenXSocial:migrateFromSocialProfile --avatars-dir=/path/
 ## 文档与反馈
 
 - **MediaWiki.org 官方扩展页**：[Extension:HenXSocial/zh](https://www.mediawiki.org/wiki/Extension:HenXSocial/zh)（[English](https://www.mediawiki.org/wiki/Extension:HenXSocial)）
-- **问题反馈与建议**：[GitHub Issues](https://github.com/SevenLu3276/HenXSocial/issues)
+- **问题反馈与建议**：[GitHub Issues](https://github.com/HenXLu3276/HenXSocial/issues)
 
 如果 **HenXSocial** 让你的 MediaWiki 社区更好看、更好用，欢迎点一颗 **⭐ Star** 支持！
 
