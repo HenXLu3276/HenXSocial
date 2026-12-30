@@ -16,8 +16,9 @@ use Wikimedia\LockManager\NullLockManager;
  *
  * Out of the box (when $wgHenXSocialFileBackend is empty), delegates directly to
  * MediaWiki's LocalRepo 'public' zone ($localRepo->getBackend() + getZonePath('public')
- * + getZoneUrl('public')), so single-server FS wikis, private img_auth.php wikis, and
- * multi-tenant Swift/S3 wiki farms (such as Miraheze) work with zero extra container ACL setup.
+ * + getZoneUrl('public')), so single-server FS wikis, private img_auth.php wikis,
+ * Extension:AWS (Amazon S3 / Cloudflare R2 / MinIO / COS / OSS), and multi-tenant
+ * Swift/S3 wiki farms (such as Miraheze) work with zero extra container or bucket ACL setup.
  * Also supports an explicit $wgHenXSocialFileBackend or custom $wgHenXSocialAvatarDir override.
  */
 class SocialFileBackend {
@@ -27,6 +28,8 @@ class SocialFileBackend {
 	private ?FileBackend $backend = null;
 	private string $baseStorageDir = '';
 	private string $basePublicUrl = '';
+	private bool $dedicatedContainer = false;
+	private bool $dirPrepared = false;
 
 	/**
 	 * @param string $container Logical sub-folder/container ('avatars' or 'covers')
@@ -45,7 +48,16 @@ class SocialFileBackend {
 	}
 
 	/**
-	 * Return the active MediaWiki FileBackend instance and ensure the storage directory is prepared.
+	 * Whether this instance writes into a standalone dedicated container
+	 * (henxsocial-avatars / henxsocial-covers) instead of LocalRepo's public zone.
+	 */
+	public function usesDedicatedContainer(): bool {
+		$this->getFileBackend();
+		return $this->dedicatedContainer;
+	}
+
+	/**
+	 * Return the active MediaWiki FileBackend instance without performing remote I/O on read paths.
 	 */
 	public function getFileBackend(): FileBackend {
 		if ( $this->backend !== null ) {
@@ -59,13 +71,29 @@ class SocialFileBackend {
 			: '';
 
 		if ( $backendName !== '' ) {
-			$backend = $services->getFileBackendGroup()->get( $backendName );
-			$this->baseStorageDir = $backend->getContainerStoragePath( $this->getContainerName() );
+			$localRepo = $services->getRepoGroup()->getLocalRepo();
+			$localBackend = $localRepo->getBackend();
+			$zonePath = (string)$localRepo->getZonePath( 'public' );
+			$zoneUrl = (string)$localRepo->getZoneUrl( 'public' );
 
-			$uploadBase = rtrim( (string)$this->config->get( 'UploadBaseUrl' ), '/' );
-			$uploadPath = rtrim( (string)$this->config->get( 'UploadPath' ), '/' );
-			$prefix = $uploadBase !== '' ? $uploadBase . $uploadPath : $uploadPath;
-			$this->basePublicUrl = $prefix . '/' . $this->getContainerName();
+			if ( $localBackend->getName() === $backendName && $zonePath !== '' && $zoneUrl !== '' ) {
+				// Safeguard for Extension:AWS / S3: if $wgHenXSocialFileBackend matches LocalRepo's
+				// own backend name, reuse LocalRepo's mapped 'public' zone instead of trying to
+				// access an unmapped standalone S3 container/bucket.
+				$backend = $localBackend;
+				$this->baseStorageDir = rtrim( $zonePath, '/' ) . '/henxsocial/' . $this->container;
+				$this->basePublicUrl = rtrim( $zoneUrl, '/' ) . '/henxsocial/' . $this->container;
+				$this->dedicatedContainer = false;
+			} else {
+				$backend = $services->getFileBackendGroup()->get( $backendName );
+				$this->baseStorageDir = $backend->getContainerStoragePath( $this->getContainerName() );
+
+				$uploadBase = rtrim( (string)$this->config->get( 'UploadBaseUrl' ), '/' );
+				$uploadPath = rtrim( (string)$this->config->get( 'UploadPath' ), '/' );
+				$prefix = $uploadBase !== '' ? $uploadBase . $uploadPath : $uploadPath;
+				$this->basePublicUrl = $prefix . '/' . $this->getContainerName();
+				$this->dedicatedContainer = true;
+			}
 		} elseif ( $customAvatarDir !== '' ) {
 			$localDir = rtrim( $customAvatarDir, '/\\' );
 			$backend = new FSFileBackend( [
@@ -87,6 +115,7 @@ class SocialFileBackend {
 			$uploadPath = rtrim( (string)$this->config->get( 'UploadPath' ), '/' );
 			$prefix = $uploadBase !== '' ? $uploadBase . $uploadPath : $uploadPath;
 			$this->basePublicUrl = $prefix . '/henxsocial/' . $this->container;
+			$this->dedicatedContainer = false;
 		} else {
 			$localRepo = $services->getRepoGroup()->getLocalRepo();
 			$zonePath = (string)$localRepo->getZonePath( 'public' );
@@ -117,14 +146,46 @@ class SocialFileBackend {
 				$prefix = $uploadBase !== '' ? $uploadBase . $uploadPath : $uploadPath;
 				$this->basePublicUrl = $prefix . '/henxsocial/' . $this->container;
 			}
-		}
-
-		if ( !$backend->directoryExists( [ 'dir' => $this->baseStorageDir ] ) ) {
-			$backend->prepare( [ 'dir' => $this->baseStorageDir ] );
+			$this->dedicatedContainer = false;
 		}
 
 		$this->backend = $backend;
 		return $backend;
+	}
+
+	/**
+	 * Prepare storage container/directory lazily right before write operations.
+	 * Avoids remote HeadBucket/directoryExists round-trips on read-only page views.
+	 */
+	private function ensurePrepared(): void {
+		if ( $this->dirPrepared ) {
+			return;
+		}
+		$backend = $this->getFileBackend();
+		$backend->prepare( [ 'dir' => $this->baseStorageDir ] );
+		$this->dirPrepared = true;
+	}
+
+	/**
+	 * Determine explicit Content-Type header for object storage backends (S3/R2/COS/OSS/Swift).
+	 */
+	private static function contentTypeForFilename( string $filename ): string {
+		$ext = strtolower( pathinfo( $filename, PATHINFO_EXTENSION ) );
+		switch ( $ext ) {
+			case 'webp':
+				return 'image/webp';
+			case 'png':
+				return 'image/png';
+			case 'jpg':
+			case 'jpeg':
+				return 'image/jpeg';
+			case 'gif':
+				return 'image/gif';
+			case 'svg':
+				return 'image/svg+xml';
+			default:
+				return 'application/octet-stream';
+		}
 	}
 
 	/**
@@ -145,43 +206,82 @@ class SocialFileBackend {
 	}
 
 	/**
-	 * Store a local temp file into the backend container.
+	 * Store (or overwrite) a local temp file into the backend container with explicit Content-Type.
 	 */
 	public function storeTempFile( string $tempSrcPath, string $destFilename ): Status {
+		$this->ensurePrepared();
 		$backend = $this->getFileBackend();
 		$status = $backend->quickStore( [
 			'src' => $tempSrcPath,
 			'dst' => $this->getStoragePath( $destFilename ),
+			'overwrite' => true,
+			'headers' => [
+				'content-type' => self::contentTypeForFilename( $destFilename ),
+			],
 		] );
 		return Status::wrap( $status );
 	}
 
 	/**
-	 * Store raw string contents directly into the backend container.
+	 * Store (or overwrite) raw string contents directly into the backend container with explicit Content-Type.
 	 */
 	public function storeContent( string $content, string $destFilename ): Status {
+		$this->ensurePrepared();
 		$backend = $this->getFileBackend();
 		$status = $backend->quickCreate( [
 			'content' => $content,
 			'dst' => $this->getStoragePath( $destFilename ),
+			'overwrite' => true,
 			'overwriteSame' => true,
+			'headers' => [
+				'content-type' => self::contentTypeForFilename( $destFilename ),
+			],
 		] );
 		return Status::wrap( $status );
 	}
 
 	/**
-	 * Delete a file from the backend container if it exists.
+	 * Delete a single file from the backend container without an extra HeadObject/stat round-trip.
 	 */
 	public function deleteIfExists( string $filename ): void {
+		$safe = basename( $filename );
+		if ( $safe === '' ) {
+			return;
+		}
 		$backend = $this->getFileBackend();
-		$path = $this->getStoragePath( $filename );
-		if ( $backend->fileExists( [ 'src' => $path ] ) ) {
-			$backend->quickDelete( [ 'src' => $path ] );
+		$backend->quickDelete( [
+			'src' => $this->getStoragePath( $safe ),
+			'ignoreMissingSource' => true,
+		] );
+	}
+
+	/**
+	 * Batch-delete multiple filenames in a single FileBackend operation batch.
+	 *
+	 * @param string[] $filenames
+	 */
+	public function deleteFiles( array $filenames ): void {
+		$ops = [];
+		foreach ( array_unique( $filenames ) as $filename ) {
+			$safe = basename( (string)$filename );
+			if ( $safe === '' ) {
+				continue;
+			}
+			$ops[] = [
+				'op' => 'delete',
+				'src' => $this->getStoragePath( $safe ),
+				'ignoreMissingSource' => true,
+			];
+		}
+		if ( $ops !== [] ) {
+			$this->getFileBackend()->doQuickOperations( $ops );
 		}
 	}
 
 	/**
 	 * Delete all files in this container matching a regex pattern (e.g. /^c12_\d+\./).
+	 * Prefer deleteIfExists()/deleteFiles() with known filenames on object storage (S3/Swift)
+	 * to avoid ListObjects scans.
 	 */
 	public function deleteMatching( string $pattern ): void {
 		$backend = $this->getFileBackend();
@@ -190,12 +290,14 @@ class SocialFileBackend {
 		if ( !$iter ) {
 			return;
 		}
+		$toDelete = [];
 		foreach ( $iter as $relFile ) {
 			$name = basename( (string)$relFile );
 			if ( preg_match( $pattern, $name ) ) {
-				$backend->quickDelete( [ 'src' => $dir . '/' . $name ] );
+				$toDelete[] = $name;
 			}
 		}
+		$this->deleteFiles( $toDelete );
 	}
 
 	/**

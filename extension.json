@@ -73,7 +73,7 @@
 	"config": {
 		"HenXSocialFileBackend": {
 			"value": "",
-			"description": "Optional dedicated MediaWiki FileBackend name. Leave empty (recommended) to automatically use MediaWiki's LocalRepo 'public' zone (works out of the box with FSFileBackend, img_auth.php, and Swift/S3 wiki farms such as Miraheze)."
+			"description": "Optional dedicated MediaWiki FileBackend name. Leave empty (recommended) to automatically reuse MediaWiki's LocalRepo 'public' zone (works out of the box with FSFileBackend, Extension:AWS / Amazon S3 / R2 / COS / OSS, img_auth.php, and Swift/S3 wiki farms such as Miraheze)."
 		},
 		"HenXSocialAvatarMaxBytes": {
 			"value": 5242880,

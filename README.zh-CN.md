@@ -36,7 +36,7 @@
 | **成就勋章与百级分档体系** | 内置 12 枚多语言勋章 + 非线性 Lv.1–100+ 曲线与 7 档亮/暗色阶 + `Special:HenXSocialBadges` 在线管理后台 |
 | **365 天贡献热力图 & 榜单** | GitHub 风格交互热力图 + 多周期 `Special:HenXSocialLeaderboard`（直查 `revision`/`actor` 表） |
 | **暗黑模式 & 多皮肤适配** | 原生适配 Vector 2022、Citizen、MinervaNeue 及自定义皮肤的亮/暗主题 |
-| **Wiki 农场友好 (`FileBackend`)** | 默认复用 `LocalRepo` 的 `public` 区，单机、Swift/S3 农场（如 Miraheze）与 `img_auth.php` 均开箱即用 |
+| **S3 与 Wiki 农场原生兼容 (`FileBackend`)** | 默认复用 `LocalRepo` 的 `public` 区，单机、`Extension:AWS`（S3/R2/MinIO/COS/OSS）、Swift 农场（如 Miraheze）与 `img_auth.php` 均开箱即用 |
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### 1. 高清头像与 2K Retina 主页头图（`FileBackend`）
 - 内置零依赖 HTML5 Canvas 在线裁剪器（拖拽、缩放、触屏友好），开启高质量重采样与单次 WebP/PNG 编码。
-- 头像输出 `512 / 256 / 128px`，主页头图自适应最高 **`2400×600`（4:1 2K 超清）**；统一经由 MediaWiki 原生 **`LocalRepo` / `FileBackend`** 存取，单机与 Swift/S3 农场（如 Miraheze）开箱即用。
+- 头像输出 `512 / 256 / 128px`，主页头图自适应最高 **`2400×600`（4:1 2K 超清）**；统一经由 MediaWiki 原生 **`LocalRepo` / `FileBackend`** 存取，开箱兼容单机、**`Extension:AWS`**（Amazon S3 / Cloudflare R2 / MinIO / 腾讯云 COS / 阿里云 OSS）、Swift 农场与 `img_auth.php` 私有站，写入自动附带 `Content-Type`、原地原子覆盖，页面浏览零对象存储额外请求。
 - 极简柔顺线条风格默认人像 SVG（访客柔和冷灰，已登录用户按用户名生成 8 组现代渐变）。
 - 无冲突兼容全局 `\wAvatar` 接口（零改动适配 `CommentStreams` 与 `HenXSkin` 顶栏头像），并提供 `{{#henxavatar:用户名|m|48}}` 解析器函数。
 
@@ -84,13 +84,15 @@
    php maintenance/run.php update --quick
    ```
 
+> **S3（`Extension:AWS`）与 Wiki 农场提示**：请保持 `$wgHenXSocialFileBackend` 留空（`''`，默认值）。HenXSocial 会直接复用 `LocalRepo` 的 `public` 区（写入现有 Bucket 下的 `henxsocial/avatars/` 与 `henxsocial/covers/`），无需新建 Bucket 或额外配置 ACL。
+
 ---
 
 ## 配置项
 
 | 配置变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `$wgHenXSocialFileBackend` | `''` | 可选专用 `FileBackend` 名称。留空（推荐）自动复用 `LocalRepo` 的 `public` 区，单机、Swift/S3 农场与 `img_auth.php` 私有站均免配置可用。 |
+| `$wgHenXSocialFileBackend` | `''` | 可选专用 `FileBackend` 名称。留空（推荐）自动复用 `LocalRepo` 的 `public` 区，单机、`Extension:AWS`（S3/R2/COS/OSS）、Swift 农场与 `img_auth.php` 私有站均免配置可用。 |
 | `$wgHenXSocialAvatarMaxBytes` | `5242880`（5 MB） | 头像最大上传字节数（头图上限 12 MB）。 |
 | `$wgHenXSocialAvatarSizes` | `[ 'l' => 512, 'm' => 256, 's' => 128 ]` | 头像输出尺寸（像素）。 |
 | `$wgHenXSocialBoardMaxLength` | `1000` | 单条留言/回复最大字数。 |
@@ -101,6 +103,19 @@
 | `$wgHenXSocialLevelStepIncrement` | `300` | 可选 `LocalSettings.php` 兜底的 10 级以上每级递增经验（亦可在 `Special:HenXSocialBadges` 在线调整，设 `0` 为线性）。 |
 
 ---
+
+<details>
+<summary><strong>☁️ 配合 S3 对象存储使用（<code>Extension:AWS</code> / R2 / MinIO / COS / OSS）</strong></summary>
+
+HenXSocial 深度适配 MediaWiki 原生 `LocalRepo` / `FileBackend` 抽象层，已针对 `Extension:AWS`（`AmazonS3FileBackend`）及兼容 S3 协议的对象存储（Amazon S3、Cloudflare R2、MinIO、腾讯云 COS、阿里云 OSS）做好专项优化：
+
+1. **保持 `$wgHenXSocialFileBackend` 留空（推荐）**：直接复用站点 `LocalRepo` 的 `public` 分区，将头像与头图分别存入现有存储桶的 `henxsocial/avatars/` 与 `henxsocial/covers/` 前缀下，公网访问地址自动继承你的 S3 / CDN 域名（`$wgAWSBucketDomain`），无需新建存储桶或调整 Bucket ACL。即使误将 `$wgHenXSocialFileBackend` 填为与 `LocalRepo` 相同的后端名（如 `'AmazonS3'`），也会自动安全回退到 `LocalRepo` 的 `public` 区，避免触发未映射容器报错。
+2. **低延迟对象存储 I/O 优化**：
+   - 普通页面浏览**零** S3 远端 `HeadBucket` / `HeadObject` / `ListObjects` 开销（`CommentStreams` 兼容默认 SVG 的存在状态通过 `WANObjectCache` 缓存）。
+   - 上传头像/头图时显式写入标准 `Content-Type`（`image/webp`、`image/png`、`image/svg+xml`），防止对象存储回退为 `application/octet-stream`；同格式换头像直接原地覆盖，删旧图按数据库记录的文件名精准删除，不再全目录列举对象。
+3. **独立 CDN 前缀（可选）**：图片地址默认跟随 `LocalRepo::getZoneUrl( 'public' )`；如需将头像指向独立加速路径，可按需设置 `$wgHenXSocialAvatarUrlPath = 'https://cdn.example.com/henxsocial/avatars';`。
+
+</details>
 
 <details>
 <summary><strong>🔌 接入自定义内容审核 / AI 审查（<code>HenXSocialBeforeContentSave</code>）</strong></summary>

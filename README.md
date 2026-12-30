@@ -36,7 +36,7 @@
 | **Achievements, Badges & 100-Level Tiers** | 12 localized milestones + nonlinear Lv.1–100+ curve with 7 color tiers + on-wiki `Special:HenXSocialBadges` admin manager |
 | **365-Day Contribution Heatmap** | GitHub-style interactive heatmap + multi-period `Special:HenXSocialLeaderboard` queried directly from `revision`/`actor` |
 | **Multi-Skin & Dark Mode** | Native light/dark styling across Vector 2022, Citizen, MinervaNeue, and custom skins |
-| **Wiki Farm Ready (`FileBackend`)** | Delegates to `LocalRepo`'s `public` zone out of the box (local FS, Swift, S3, `img_auth.php`, Miraheze) |
+| **S3 & Wiki Farm Ready (`FileBackend`)** | Delegates to `LocalRepo`'s `public` zone out of the box (local FS, `Extension:AWS` S3/R2/MinIO/COS/OSS, Swift, `img_auth.php`, Miraheze) |
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### 1. HD Avatars & 2K Retina Cover Banners (`FileBackend`)
 - Zero-dependency HTML5 Canvas cropper (drag, zoom, touch) with high-quality sampling and single-pass WebP/PNG encoding.
-- Stores `512 / 256 / 128px` avatars and up to **`2400×600` (4:1 2K Retina)** cover banners via MediaWiki's native **`LocalRepo` / `FileBackend`** (works out of the box on single servers, Swift/S3 wiki farms like Miraheze, and `img_auth.php` private wikis).
+- Stores `512 / 256 / 128px` avatars and up to **`2400×600` (4:1 2K Retina)** cover banners via MediaWiki's native **`LocalRepo` / `FileBackend`** — works out of the box on single servers, **`Extension:AWS`** (Amazon S3, Cloudflare R2, MinIO, Tencent COS, Alibaba OSS), Swift/S3 wiki farms like Miraheze, and `img_auth.php` private wikis, with explicit `Content-Type` headers, atomic in-place overwrites, and zero `HeadObject`/`ListObjects` overhead on page views.
 - Refined minimalist line-art SVG silhouette default avatars (neutral slate for guests, deterministic modern gradients for registered users).
 - Collision-safe `\wAvatar` compatibility shim (`getAvatarURL`, `getAvatarImage`, `isDefault`) for skins & extensions like `CommentStreams`, plus `{{#henxavatar:Username|m|48}}` parser function.
 
@@ -84,7 +84,7 @@
    php maintenance/run.php update --quick
    ```
 
-> **Note for Wiki Farms / Miraheze:** Works out of the box with zero extra ACL setup by delegating to `LocalRepo`'s existing `public` zone. Optionally set `$wgHenXSocialFileBackend` to a dedicated `FileBackend` name.
+> **Note for S3 (`Extension:AWS`) & Wiki Farms:** Leave `$wgHenXSocialFileBackend` empty (`''`, default). HenXSocial delegates directly to `LocalRepo`'s existing `public` zone (`henxsocial/avatars/` and `henxsocial/covers/` inside your existing bucket), requiring zero extra buckets or ACL setup.
 
 ---
 
@@ -92,7 +92,7 @@
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `$wgHenXSocialFileBackend` | `''` | Optional dedicated MediaWiki `FileBackend` name. Empty string (recommended) automatically uses `LocalRepo`'s `public` zone (local FS, Swift/S3, or `img_auth.php`). |
+| `$wgHenXSocialFileBackend` | `''` | Optional dedicated MediaWiki `FileBackend` name. Leave empty (recommended) to automatically reuse `LocalRepo`'s `public` zone (local FS, `Extension:AWS` S3/R2/COS/OSS, Swift, or `img_auth.php`). |
 | `$wgHenXSocialAvatarMaxBytes` | `5242880` (5 MB) | Maximum upload size in bytes for avatars (covers allow up to 12 MB). |
 | `$wgHenXSocialAvatarSizes` | `[ 'l' => 512, 'm' => 256, 's' => 128 ]` | Output square avatar sizes in pixels. |
 | `$wgHenXSocialBoardMaxLength` | `1000` | Max characters per board message or reply. |
@@ -103,6 +103,19 @@
 | `$wgHenXSocialLevelStepIncrement` | `300` | Optional `LocalSettings.php` fallback for extra EXP per level above Lv.10 (also editable on-wiki in `Special:HenXSocialBadges`; `0` for linear). |
 
 ---
+
+<details>
+<summary><strong>☁️ Using with S3 Object Storage (<code>Extension:AWS</code> / R2 / MinIO / COS / OSS)</strong></summary>
+
+HenXSocial natively integrates with MediaWiki's `LocalRepo` / `FileBackend` layer and works with `Extension:AWS` (`AmazonS3FileBackend`) and any S3-compatible service (Amazon S3, Cloudflare R2, MinIO, Tencent Cloud COS, Alibaba Cloud OSS):
+
+1. **Keep `$wgHenXSocialFileBackend` unset / `''` (recommended):** HenXSocial writes directly under your existing `public` zone prefix (`henxsocial/avatars/` and `henxsocial/covers/`), reusing your bucket and CDN domain (`$wgAWSBucketDomain`) without creating extra containers or buckets. Even if `$wgHenXSocialFileBackend` is explicitly set to the same backend name as `LocalRepo` (e.g. `'AmazonS3'`), HenXSocial automatically falls back to `LocalRepo`'s mapped `public` zone.
+2. **Low-latency S3 I/O:**
+   - Read-only page views perform **zero** S3 `HeadBucket` / `HeadObject` / `ListObjects` calls (default compat SVGs for `CommentStreams` are cached in `WANObjectCache`).
+   - Avatar & cover uploads send explicit `Content-Type` headers (`image/webp`, `image/png`, `image/svg+xml`), overwrite same-format avatars in place, and delete only the previously recorded filename from the database without scanning the bucket.
+3. **Custom CDN URL (optional):** Public URLs automatically inherit `LocalRepo::getZoneUrl( 'public' )`. If you serve avatars from a separate CDN prefix, you can optionally set `$wgHenXSocialAvatarUrlPath = 'https://cdn.example.com/henxsocial/avatars';`.
+
+</details>
 
 <details>
 <summary><strong>🔌 Content Moderation Hook (<code>HenXSocialBeforeContentSave</code>)</strong></summary>

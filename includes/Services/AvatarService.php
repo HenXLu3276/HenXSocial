@@ -10,7 +10,8 @@ use MediaWiki\User\User;
 /**
  * Manages HD square avatars & wide custom cover banners via MediaWiki's FileBackend.
  * Processes images using PHP GD in wfTempDir() before persisting via SocialFileBackend,
- * making it 100% compatible with both single-server and distributed wiki farms (e.g. Miraheze Swift).
+ * making it 100% compatible with single servers, Extension:AWS (S3/R2/COS/OSS),
+ * and distributed wiki farms (e.g. Miraheze Swift).
  */
 class AvatarService {
 
@@ -143,7 +144,11 @@ class AvatarService {
 			return Status::newFatal( 'henxsocial-error-image-decode' );
 		}
 
-		$this->unlinkUserAvatarFiles( $userId );
+		$profileService = new ProfileService();
+		$oldProfile = $profileService->getProfile( $userId );
+		$oldExt = $oldProfile['avatar_file'] !== ''
+			? strtolower( pathinfo( $oldProfile['avatar_file'], PATHINFO_EXTENSION ) )
+			: '';
 
 		$useWebp = $this->supportsWebp();
 		$ext = $useWebp ? 'webp' : 'png';
@@ -208,7 +213,10 @@ class AvatarService {
 		}
 
 		$ts = wfTimestampNow();
-		( new ProfileService() )->updateAvatarMeta( $userId, "u{$userId}_l.{$ext}", $ts );
+		$profileService->updateAvatarMeta( $userId, "u{$userId}_l.{$ext}", $ts );
+		if ( $oldExt !== '' && $oldExt !== $ext ) {
+			$this->unlinkUserAvatarFiles( $userId, $oldExt );
+		}
 		( new AchievementService() )->evaluateForUser( $targetUser );
 
 		return Status::newGood( [
@@ -241,8 +249,15 @@ class AvatarService {
 		if ( $userId <= 0 ) {
 			return Status::newFatal( 'henxsocial-user-not-found' );
 		}
-		$this->unlinkUserAvatarFiles( $userId );
-		( new ProfileService() )->updateAvatarMeta( $userId, '', '' );
+		$profileService = new ProfileService();
+		$oldProfile = $profileService->getProfile( $userId );
+		$oldExt = $oldProfile['avatar_file'] !== ''
+			? strtolower( pathinfo( $oldProfile['avatar_file'], PATHINFO_EXTENSION ) )
+			: '';
+		if ( $oldExt !== '' ) {
+			$this->unlinkUserAvatarFiles( $userId, $oldExt );
+		}
+		$profileService->updateAvatarMeta( $userId, '', '' );
 
 		return Status::newGood( [
 			'url_l' => $this->getAvatarUrl( $userId, 'l', $targetUser->getName() ),
@@ -291,7 +306,9 @@ class AvatarService {
 			return Status::newFatal( 'henxsocial-error-image-decode' );
 		}
 
-		$this->coverBackend->deleteMatching( '/^c' . $userId . '_\d+\.(webp|png|jpg|jpeg)$/i' );
+		$profileService = new ProfileService();
+		$oldProfile = $profileService->getProfile( $userId );
+		$oldCoverFile = self::extractCustomCoverFilename( $oldProfile['cover_preset'] );
 
 		$targetW = 2400;
 		$targetH = 600;
@@ -355,7 +372,10 @@ class AvatarService {
 		}
 
 		$coverValue = 'custom:' . $fileName;
-		( new ProfileService() )->updateCoverMeta( $userId, $coverValue );
+		$profileService->updateCoverMeta( $userId, $coverValue );
+		if ( $oldCoverFile !== '' && $oldCoverFile !== $fileName ) {
+			$this->coverBackend->deleteIfExists( $oldCoverFile );
+		}
 
 		return Status::newGood( [
 			'cover_preset' => $coverValue,
@@ -375,8 +395,13 @@ class AvatarService {
 		if ( !isset( ProfileService::COVER_PRESETS[$preset] ) ) {
 			$preset = 'aurora';
 		}
-		$this->coverBackend->deleteMatching( '/^c' . $userId . '_\d+\.(webp|png|jpg|jpeg)$/i' );
-		( new ProfileService() )->updateCoverMeta( $userId, $preset );
+		$profileService = new ProfileService();
+		$oldProfile = $profileService->getProfile( $userId );
+		$oldCoverFile = self::extractCustomCoverFilename( $oldProfile['cover_preset'] );
+		$profileService->updateCoverMeta( $userId, $preset );
+		if ( $oldCoverFile !== '' ) {
+			$this->coverBackend->deleteIfExists( $oldCoverFile );
+		}
 
 		return Status::newGood( [
 			'cover_preset' => $preset,
@@ -399,12 +424,25 @@ class AvatarService {
 		return $dir . DIRECTORY_SEPARATOR . "{$prefix}_{$rand}.{$ext}";
 	}
 
-	private function unlinkUserAvatarFiles( int $userId ): void {
+	private static function extractCustomCoverFilename( string $coverPreset ): string {
+		if ( !str_starts_with( $coverPreset, 'custom:' ) ) {
+			return '';
+		}
+		$file = basename( substr( $coverPreset, 7 ) );
+		return preg_match( '/^c\d+_\d+\.(webp|png|jpg|jpeg)$/i', $file ) ? $file : '';
+	}
+
+	private function unlinkUserAvatarFiles( int $userId, ?string $onlyExt = null ): void {
+		$exts = ( $onlyExt !== null && $onlyExt !== '' )
+			? [ $onlyExt ]
+			: [ 'webp', 'png', 'jpg', 'jpeg', 'gif' ];
+		$targets = [];
 		foreach ( [ 'l', 'm', 's' ] as $sizeKey ) {
-			foreach ( [ 'webp', 'png', 'jpg', 'jpeg', 'gif' ] as $ext ) {
-				$this->avatarBackend->deleteIfExists( "u{$userId}_{$sizeKey}.{$ext}" );
+			foreach ( $exts as $ext ) {
+				$targets[] = "u{$userId}_{$sizeKey}.{$ext}";
 			}
 		}
+		$this->avatarBackend->deleteFiles( $targets );
 	}
 
 	/**
@@ -413,8 +451,9 @@ class AvatarService {
 	 */
 	public function getCompatAvatarImageRelPath( int $userId, string $size = 'm' ): string {
 		$sizeKey = self::normalizeSize( $size );
-		$explicitBackend = trim( (string)$this->config->get( 'HenXSocialFileBackend' ) ) !== '';
-		$relPrefix = $explicitBackend ? '../henxsocial-avatars/' : '../henxsocial/avatars/';
+		$relPrefix = $this->avatarBackend->usesDedicatedContainer()
+			? '../henxsocial-avatars/'
+			: '../henxsocial/avatars/';
 
 		if ( $userId > 0 ) {
 			$profile = ( new ProfileService() )->getProfile( $userId );
@@ -431,8 +470,20 @@ class AvatarService {
 			$userName = $u->getName();
 		}
 		$svgName = 'default_v2_u' . max( 0, $userId ) . '.svg';
-		if ( !$this->avatarBackend->fileExists( $svgName ) ) {
-			$this->avatarBackend->storeContent( $this->buildDefaultAvatarSvg( $userId, $userName ), $svgName );
+		$cache = MediaWikiServices::getInstance()->getMainWANObjectCache();
+		$cacheKey = $cache->makeKey( 'henxsocial', 'compat-svg', $svgName );
+		if ( !$cache->get( $cacheKey ) ) {
+			if ( !$this->avatarBackend->fileExists( $svgName ) ) {
+				$status = $this->avatarBackend->storeContent(
+					$this->buildDefaultAvatarSvg( $userId, $userName ),
+					$svgName
+				);
+				if ( $status->isOK() ) {
+					$cache->set( $cacheKey, 1, 86400 );
+				}
+			} else {
+				$cache->set( $cacheKey, 1, 86400 );
+			}
 		}
 		return $relPrefix . $svgName;
 	}
